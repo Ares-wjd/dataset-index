@@ -1,0 +1,85 @@
+name: 시계(매일 08:35)
+# 저장소 변수 CLOCK이 on일 때만 돈다. 끄려면 변수를 off로 바꾼다. 켜는 방법은 README.md
+on:
+  workflow_dispatch:
+    inputs:
+      before:
+        description: 이어서 실행한 앞 실행의 번호(손으로 돌릴 때는 비움)
+        required: false
+        default: ""
+  schedule:                     # 고리가 끊겼을 때 다시 잇는 예비. 고리가 살아 있으면 차례를 기다리다 취소된다
+    - cron: "17 2,14 * * *"
+permissions: {}
+concurrency:                    # 하나가 도는 동안 나머지는 기다린다. 기다리는 것은 하나만 남는다
+  group: clock
+  cancel-in-progress: false
+jobs:
+  plan:
+    if: ${{ vars.CLOCK == 'on' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      kind: ${{ steps.plan.outputs.kind }}
+      json: ${{ toJSON(steps.plan.outputs) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ inputs.before }}
+        run: python3 clock.py plan
+  wait-day:                     # 환경 clock-day의 wait timer 1425분. 기다리는 동안 서버를 쓰지 않는다
+    needs: plan
+    if: ${{ needs.plan.outputs.kind == 'day' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment:
+      name: clock-day
+      deployment: false
+    steps:
+      - run: date -u
+  wait-hour:                    # 환경 clock-hour의 wait timer 60분. 08:35에 다시 맞출 때만 쓴다
+    needs: plan
+    if: ${{ needs.plan.outputs.kind == 'hour' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment:
+      name: clock-hour
+      deployment: false
+    steps:
+      - run: date -u
+  wake:
+    needs: [plan, wait-day, wait-hour]
+    if: >-
+      ${{ !cancelled() && vars.CLOCK == 'on' && needs.plan.result == 'success' && needs.plan.outputs.kind != 'none'
+      && needs.wait-day.result != 'failure' && needs.wait-hour.result != 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: wake
+        env:
+          PLAN: ${{ needs.plan.outputs.json }}
+          DATASET_ACTIONS_KEY: ${{ secrets.DATASET_ACTIONS_KEY }}
+        run: python3 clock.py wake
+      # 작업을 실행하지 못한 날에도 고리는 잇는다. 타이머가 없어 기다리지 않았을 때는 잇지 않는다.
+      - name: 다음 날을 건다
+        if: ${{ !cancelled() && steps.wake.outputs.waited == 'yes' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 clock.py next
+      - name: 60일 규칙에 꺼지지 않게 한다
+        if: ${{ !cancelled() && steps.wake.outputs.waited == 'yes' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 clock.py alive
