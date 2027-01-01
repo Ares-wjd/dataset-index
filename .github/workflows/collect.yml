@@ -1,0 +1,51 @@
+name: 그날의 수집 시계
+# 저장소 변수 COLLECT가 on일 때만 돈다. "시계(매일 08:35)"가 평일 아침마다 실행한다. 켜는 방법은 README.md
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: collect
+  cancel-in-progress: false
+jobs:
+  plan:
+    if: ${{ vars.COLLECT == 'on' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      go: ${{ steps.plan.outputs.go }}
+      started: ${{ steps.plan.outputs.started }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: plan
+        run: python3 day.py plan
+  send:                         # 환경마다 wait timer로 기다린다. 기다리는 동안 서버를 쓰지 않는다
+    needs: plan
+    if: ${{ needs.plan.outputs.go == 'yes' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {slot: "10:15", timer: collect-1015}    # wait timer 100분
+          - {slot: "11:35", timer: collect-1135}    # wait timer 180분
+          - {slot: "13:35", timer: collect-1335}    # wait timer 300분
+          - {slot: "14:45", timer: collect-1445}    # wait timer 370분
+          - {slot: "20:20", timer: collect-2020}    # wait timer 705분
+    environment:
+      name: ${{ matrix.timer }}
+      deployment: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: 실행
+        if: ${{ vars.COLLECT == 'on' }}             # 기다리는 사이에 껐으면 보내지 않는다
+        env:
+          SLOT: ${{ matrix.slot }}
+          STARTED: ${{ needs.plan.outputs.started }}
+          DATASET_ACTIONS_KEY: ${{ secrets.DATASET_ACTIONS_KEY }}
+        run: python3 day.py send "$SLOT"

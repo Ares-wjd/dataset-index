@@ -83,3 +83,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 clock.py alive
+      - name: 그날의 수집 시계를 건다(변수 COLLECT가 on일 때만)
+        if: ${{ !cancelled() && vars.COLLECT == 'on' && steps.wake.outputs.day == 'yes' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 clock.py collect
